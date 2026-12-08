@@ -2,6 +2,7 @@
 const express = require("express");
 const cors = require("cors");
 const dotenv = require("dotenv");
+const hubRoutes = require("./routes/hubRoutes");
 
 dotenv.config();
 
@@ -19,6 +20,7 @@ connectDB();
 
 // API routes
 app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/hubs", hubRoutes);
 
 // Test route
 app.get("/", (req, res) => {
