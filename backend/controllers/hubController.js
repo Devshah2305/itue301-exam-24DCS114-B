@@ -1,25 +1,47 @@
 
 const Hub = require("../models/Hub");
+const cache = require("../config/cache");
 
 // GET ALL OPERATIONAL HUBS
 const getHubs = async (req, res) => {
   try {
+    // Check whether hubs are already cached
+    const cachedHubs = cache.get("operational_hubs");
+
+    if (cachedHubs) {
+      res.set("X-Cache", "HIT");
+
+      return res.status(200).json({
+        success: true,
+        count: cachedHubs.length,
+        hubs: cachedHubs
+      });
+    }
+
+    // Fetch hubs from MongoDB
     const hubs = await Hub.find({ isOperational: true })
       .select("name city pincode isOperational")
       .sort({ city: 1 });
 
-    res.status(200).json({
+    // Store result for 60 seconds
+    cache.set("operational_hubs", hubs);
+
+    res.set("X-Cache", "MISS");
+
+    return res.status(200).json({
       success: true,
       count: hubs.length,
       hubs
     });
+
   } catch (error) {
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to retrieve hubs"
     });
   }
 };
+
 
 // UPDATE HUB
 const updateHub = async (req, res) => {
@@ -57,7 +79,7 @@ const updateHub = async (req, res) => {
         message: "Hub not found"
       });
     }
-
+cache.del("operational_hubs");
     res.status(200).json({
       success: true,
       message: "Hub updated successfully",
