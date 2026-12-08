@@ -13,6 +13,8 @@ const {
 
 dotenv.config();
 
+require("./listeners/notificationListener");
+
 const connectDB = require("./config/db");
 const authRoutes = require("./routes/authRoutes");
 

@@ -1,23 +1,38 @@
 
 const crypto = require("crypto");
+
 const Parcel = require("../models/Parcel");
 const Hub = require("../models/Hub");
+const Customer = require("../models/Customer");
+const parcelEvents = require("../events/parcelEvents");
 
-// Calculate parcel delivery charge
+// ======================================
+// CALCULATE PARCEL DELIVERY CHARGE
+// ======================================
+
 const calculateCharge = (weightKg, serviceType) => {
   const baseCharge = 50 + 20 * weightKg;
+
   const finalCharge =
-    serviceType === "express" ? baseCharge * 1.5 : baseCharge;
+    serviceType === "express"
+      ? baseCharge * 1.5
+      : baseCharge;
 
   return Math.round(finalCharge);
 };
 
-// Generate a unique tracking ID
+// ======================================
+// GENERATE UNIQUE TRACKING ID
+// ======================================
+
 const generateTrackingId = () => {
   return `SP${Date.now()}${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
 };
 
-// POST: Book a new parcel
+// ======================================
+// POST: BOOK A NEW PARCEL
+// ======================================
+
 const bookParcel = async (req, res) => {
   try {
     const {
@@ -27,6 +42,7 @@ const bookParcel = async (req, res) => {
       serviceType
     } = req.body;
 
+    // Check whether origin hub exists and is operational
     const hub = await Hub.findById(originHubId);
 
     if (!hub || !hub.isOperational) {
@@ -36,8 +52,10 @@ const bookParcel = async (req, res) => {
       });
     }
 
+    // Calculate charge on the server
     const charge = calculateCharge(weightKg, serviceType);
 
+    // Create parcel in MongoDB
     const parcel = await Parcel.create({
       trackingId: generateTrackingId(),
       customerId: req.user.id,
@@ -48,16 +66,30 @@ const bookParcel = async (req, res) => {
       charge
     });
 
+    // Populate origin hub details
     const savedParcel = await parcel.populate(
       "originHubId",
       "name city"
     );
 
+    // Get customer email for notification
+    const customer = await Customer.findById(req.user.id)
+      .select("email");
+
+    // Emit event after parcel is successfully saved
+    parcelEvents.emit("parcel-booked", {
+      trackingId: savedParcel.trackingId,
+      destinationCity: savedParcel.destinationCity,
+      email: customer ? customer.email : "unknown"
+    });
+
+    // Immediately return response without waiting for notification
     return res.status(201).json({
       success: true,
       message: "Parcel booked successfully",
       parcel: savedParcel
     });
+
   } catch (error) {
     if (error.code === 11000) {
       return res.status(409).json({
@@ -66,7 +98,10 @@ const bookParcel = async (req, res) => {
       });
     }
 
-    if (error.name === "ValidationError" || error.name === "CastError") {
+    if (
+      error.name === "ValidationError" ||
+      error.name === "CastError"
+    ) {
       return res.status(400).json({
         success: false,
         message: error.message
@@ -80,7 +115,10 @@ const bookParcel = async (req, res) => {
   }
 };
 
-// GET: Get parcels belonging to logged-in customer
+// ======================================
+// GET: CUSTOMER'S PARCELS
+// ======================================
+
 const getMyParcels = async (req, res) => {
   try {
     const parcels = await Parcel.find({
@@ -94,6 +132,7 @@ const getMyParcels = async (req, res) => {
       count: parcels.length,
       parcels
     });
+
   } catch (error) {
     return res.status(500).json({
       success: false,
@@ -102,7 +141,10 @@ const getMyParcels = async (req, res) => {
   }
 };
 
-// PATCH: Cancel a parcel
+// ======================================
+// PATCH: CANCEL A PARCEL
+// ======================================
+
 const cancelParcel = async (req, res) => {
   try {
     const parcel = await Parcel.findById(req.params.id);
@@ -114,6 +156,7 @@ const cancelParcel = async (req, res) => {
       });
     }
 
+    // Check parcel ownership
     if (parcel.customerId.toString() !== req.user.id) {
       return res.status(403).json({
         success: false,
@@ -121,6 +164,7 @@ const cancelParcel = async (req, res) => {
       });
     }
 
+    // Only booked parcels can be cancelled
     if (parcel.status !== "booked") {
       return res.status(400).json({
         success: false,
@@ -136,6 +180,7 @@ const cancelParcel = async (req, res) => {
       message: "Parcel cancelled successfully",
       parcel
     });
+
   } catch (error) {
     if (error.name === "CastError") {
       return res.status(400).json({
@@ -151,11 +196,15 @@ const cancelParcel = async (req, res) => {
   }
 };
 
-// PATCH: Update parcel delivery status (agent only)
+// ======================================
+// PATCH: UPDATE PARCEL STATUS (AGENT)
+// ======================================
+
 const updateParcelStatus = async (req, res) => {
   try {
     const { status } = req.body;
 
+    // Define allowed sequential status transitions
     const nextStatus = {
       booked: "in-transit",
       "in-transit": "out-for-delivery",
@@ -171,6 +220,7 @@ const updateParcelStatus = async (req, res) => {
       });
     }
 
+    // Prevent skipped or backward status transitions
     if (nextStatus[parcel.status] !== status) {
       return res.status(400).json({
         success: false,
@@ -186,6 +236,7 @@ const updateParcelStatus = async (req, res) => {
       message: "Parcel status updated successfully",
       parcel
     });
+
   } catch (error) {
     if (error.name === "CastError") {
       return res.status(400).json({
@@ -200,6 +251,10 @@ const updateParcelStatus = async (req, res) => {
     });
   }
 };
+
+// ======================================
+// EXPORT CONTROLLER FUNCTIONS
+// ======================================
 
 module.exports = {
   bookParcel,
